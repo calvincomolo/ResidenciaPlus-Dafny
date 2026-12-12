@@ -1,0 +1,16 @@
+# Dafny generated files
+ResidenciaPlus.cs
+ResidenciaPlus.csproj
+ResidenciaPlus.deps.json
+ResidenciaPlus.dll
+ResidenciaPlus.exe
+ResidenciaPlus.pdb
+ResidenciaPlus.runtimeconfig.json
+
+# Build directories
+obj/
+bin/
+
+# Learning exercises
+exercicio01.dfy
+exercicio02.dfy
