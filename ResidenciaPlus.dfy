@@ -214,6 +214,17 @@ datatype ResultadoEnvio =
     PropostaNaoElegivel |
     PropostaDesatualizada
 
+datatype ResultadoPublicacao =
+    Publicada |
+    EscalaIncompleta |
+    ConflitoIndisponibilidade |
+    NaoAutorizado
+
+datatype Indisponibilidade = Indisponibilidade(
+    residenteId: nat,
+    dia: nat
+)
+
 datatype Atribuicao = Atribuicao(
     id: nat,
     residenteId: nat,
@@ -345,6 +356,41 @@ predicate PedidosValidos(
             pedidos[i].proposta
         )
     )
+}
+
+predicate EscalaCompleta(
+    escala: EscalaMensal,
+    diasPrevistos: set<nat>
+)
+{
+    forall d :: d in diasPrevistos ==>
+        exists id ::
+            id in escala.atribuicoes &&
+            escala.atribuicoes[id].dia == d
+}
+
+predicate SemConflitosIndisponibilidade(
+    escala: EscalaMensal,
+    indisps: set<Indisponibilidade>
+)
+{
+    forall id :: id in escala.atribuicoes ==>
+        Indisponibilidade(
+            escala.atribuicoes[id].residenteId,
+            escala.atribuicoes[id].dia
+        ) !in indisps
+}
+
+predicate EscalaPublicavel(
+    residentes: map<nat, Residente>,
+    escala: EscalaMensal,
+    diasPrevistos: set<nat>,
+    indisps: set<Indisponibilidade>
+)
+{
+    DadosValidos(residentes, escala) &&
+    EscalaCompleta(escala, diasPrevistos) &&
+    SemConflitosIndisponibilidade(escala, indisps)
 }
 
 class ResidenciaPlus
