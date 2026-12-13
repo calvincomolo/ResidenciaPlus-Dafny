@@ -2,7 +2,9 @@
 
 ## Project overview
 
-Formal specification and verification of critical aspects of the cleaning assignment swap request process.
+Formal specification and verification of two critical aspects of **Residência+**:
+1. **Monthly Schedule Construction & Publication (`UC-02` / `BC-01`)** — completeness, unavailability conflict prevention, and delegate authorization.
+2. **Cleaning Assignment Swap Requests (`UC-03` / `BC-02`)** — eligibility, outdated proposal rejection, and preservation of the published schedule.
 
 Course: Requisitos e Especificações de Software  
 University of Coimbra — 2026/2027
@@ -34,15 +36,17 @@ Run the following command:
 
 The final implementation was verified locally with:
 
-**23 verified, 0 errors**
+**33 verified, 0 errors**
 
 ## Scope
 
 The formal model addresses:
 
-- Eligibility of swap requests.
+- Complete and conflict-free schedule publication by the authorized floor delegate (`UC-02`).
+- Rejection of incomplete, conflicted, or unauthorized publication attempts without altering the draft/published state.
+- Eligibility of swap requests (`UC-03`).
 - Detection and rejection of outdated proposals.
-- Preservation of the published cleaning schedule.
+- Preservation of the published cleaning schedule when creating or rejecting swap requests.
 - Correct registration and retrieval of pending requests.
 - Preservation of existing requests when an invalid proposal is rejected.
 

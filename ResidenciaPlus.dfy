@@ -1292,6 +1292,125 @@ method CenarioEscalaNaoPublicada()
 }
 
 
+method CenarioPublicacaoValida()
+{
+    var residentes := CriarResidentes();
+    var ines := residentes[1];
+    var paulo := residentes[2];
+    var miguel := residentes[3];
+
+    var escalaRascunho := EscalaMensal(2, 12, 2026, false, map[]);
+    var diasPrevistos := {10, 17, 24};
+    var indisps := {Indisponibilidade(ines.id, 17)};
+
+    var sistema := new ResidenciaPlus(residentes, escalaRascunho);
+
+    var ok1 := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    var ok2 := sistema.AtribuirLimpeza(102, paulo.id, 17, true, indisps);
+    var ok3 := sistema.AtribuirLimpeza(103, miguel.id, 24, true, indisps);
+
+    assert ok1 && ok2 && ok3;
+    assert 101 in sistema.escala.atribuicoes && sistema.escala.atribuicoes[101].dia == 10;
+    assert 102 in sistema.escala.atribuicoes && sistema.escala.atribuicoes[102].dia == 17;
+    assert 103 in sistema.escala.atribuicoes && sistema.escala.atribuicoes[103].dia == 24;
+    assert EscalaCompleta(sistema.escala, diasPrevistos);
+    assert SemConflitosIndisponibilidade(sistema.escala, indisps);
+
+    var resultado := sistema.PublicarEscala(miguel.id, miguel.id, diasPrevistos, indisps);
+
+    assert resultado == Publicada;
+    assert sistema.escala.publicada;
+    assert EscalaPublicavel(sistema.residentes, sistema.escala, diasPrevistos, indisps);
+    assert sistema.Valid();
+
+    print "Cenario de publicacao valida verificado com sucesso.\n";
+}
+
+method CenarioPublicacaoIncompleta()
+{
+    var residentes := CriarResidentes();
+    var ines := residentes[1];
+    var miguel := residentes[3];
+
+    var escalaRascunho := EscalaMensal(2, 12, 2026, false, map[]);
+    var diasPrevistos := {10, 17};
+    var indisps: set<Indisponibilidade> := {};
+
+    var sistema := new ResidenciaPlus(residentes, escalaRascunho);
+    var ok1 := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    assert ok1;
+
+    var escalaAntes := sistema.escala;
+    assert !EscalaCompleta(sistema.escala, diasPrevistos);
+
+    var resultado := sistema.PublicarEscala(miguel.id, miguel.id, diasPrevistos, indisps);
+
+    assert resultado == EscalaIncompleta;
+    assert !sistema.escala.publicada;
+    assert sistema.escala == escalaAntes;
+    assert sistema.Valid();
+
+    print "Cenario de publicacao incompleta rejeitado com sucesso.\n";
+}
+
+method CenarioPublicacaoComConflito()
+{
+    var residentes := CriarResidentes();
+    var ines := residentes[1];
+    var miguel := residentes[3];
+
+    var escalaConflito := EscalaMensal(
+        2, 12, 2026, false,
+        map[101 := Atribuicao(101, ines.id, 10, 1, true)]
+    );
+    var diasPrevistos := {10};
+    var indisps := {Indisponibilidade(ines.id, 10)};
+
+    var sistema := new ResidenciaPlus(residentes, escalaConflito);
+    var escalaAntes := sistema.escala;
+
+    var okAtrib := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    assert !okAtrib;
+    assert 101 in sistema.escala.atribuicoes;
+    assert Indisponibilidade(sistema.escala.atribuicoes[101].residenteId, sistema.escala.atribuicoes[101].dia) in indisps;
+    assert !SemConflitosIndisponibilidade(sistema.escala, indisps);
+
+    var resultado := sistema.PublicarEscala(miguel.id, miguel.id, diasPrevistos, indisps);
+
+    assert resultado == ConflitoIndisponibilidade;
+    assert !sistema.escala.publicada;
+    assert sistema.escala == escalaAntes;
+    assert sistema.Valid();
+
+    print "Cenario de publicacao com conflito rejeitado com sucesso.\n";
+}
+
+method CenarioPublicacaoNaoAutorizada()
+{
+    var residentes := CriarResidentes();
+    var ines := residentes[1];
+    var miguel := residentes[3];
+
+    var escalaRascunho := EscalaMensal(2, 12, 2026, false, map[]);
+    var diasPrevistos := {10};
+    var indisps: set<Indisponibilidade> := {};
+
+    var sistema := new ResidenciaPlus(residentes, escalaRascunho);
+    var ok1 := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    assert ok1;
+
+    var escalaAntes := sistema.escala;
+    var resultado := sistema.PublicarEscala(ines.id, miguel.id, diasPrevistos, indisps);
+
+    assert resultado == NaoAutorizado;
+    assert !sistema.escala.publicada;
+    assert sistema.escala == escalaAntes;
+    assert sistema.Valid();
+
+    print "Cenario de publicacao nao autorizada rejeitado com sucesso.\n";
+}
+
+
 method Main()
 {
     Cenario1();
@@ -1301,6 +1420,11 @@ method Main()
     CenarioEscalaNaoPublicada();
 
     VerificarPropriedadesComplementares();
+
+    CenarioPublicacaoValida();
+    CenarioPublicacaoIncompleta();
+    CenarioPublicacaoComConflito();
+    CenarioPublicacaoNaoAutorizada();
 
     print "Todas as verificacoes concluidas com sucesso.\n";
 }
