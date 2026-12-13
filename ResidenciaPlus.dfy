@@ -573,6 +573,158 @@ method ConsultarElegibilidade(
         residentes[destinatarioId].piso == escala.piso &&
         TemAtribuicaoElegivel(escala, destinatarioId);
 }
+
+    method AtribuirLimpeza(
+        atribuicaoId: nat,
+        residenteId: nat,
+        dia: nat,
+        elegivel: bool,
+        indisps: set<Indisponibilidade>
+    )
+        returns (ok: bool)
+
+        requires Valid()
+        requires !escala.publicada
+
+        modifies this
+
+        ensures Valid()
+        ensures residentes == old(residentes)
+        ensures pedidos == old(pedidos)
+
+        ensures ok <==> (
+            1 <= dia <= 31 &&
+            residenteId in residentes &&
+            residentes[residenteId].piso == escala.piso &&
+            Indisponibilidade(residenteId, dia) !in indisps
+        )
+
+        ensures ok ==>
+            escala == EscalaMensal(
+                old(escala.piso),
+                old(escala.mes),
+                old(escala.ano),
+                false,
+                old(escala.atribuicoes)[atribuicaoId := Atribuicao(
+                    atribuicaoId,
+                    residenteId,
+                    dia,
+                    if atribuicaoId in old(escala.atribuicoes)
+                        then old(escala.atribuicoes[atribuicaoId].versao) + 1
+                        else 1,
+                    elegivel
+                )]
+            )
+
+        ensures !ok ==> escala == old(escala)
+    {
+        if !(1 <= dia <= 31) ||
+           !(residenteId in residentes) ||
+           residentes[residenteId].piso != escala.piso ||
+           Indisponibilidade(residenteId, dia) in indisps
+        {
+            ok := false;
+        }
+        else
+        {
+            var novaVersao :=
+                if atribuicaoId in escala.atribuicoes
+                    then escala.atribuicoes[atribuicaoId].versao + 1
+                    else 1;
+
+            var novaAtribuicao := Atribuicao(
+                atribuicaoId,
+                residenteId,
+                dia,
+                novaVersao,
+                elegivel
+            );
+
+            escala := EscalaMensal(
+                escala.piso,
+                escala.mes,
+                escala.ano,
+                false,
+                escala.atribuicoes[atribuicaoId := novaAtribuicao]
+            );
+
+            ok := true;
+        }
+    }
+
+    method PublicarEscala(
+        autorId: nat,
+        delegadoAutorizadoId: nat,
+        diasPrevistos: set<nat>,
+        indisps: set<Indisponibilidade>
+    )
+        returns (resultado: ResultadoPublicacao)
+
+        requires Valid()
+        requires !escala.publicada
+
+        modifies this
+
+        ensures Valid()
+        ensures residentes == old(residentes)
+        ensures pedidos == old(pedidos)
+
+        ensures (resultado == Publicada) <==> (
+            autorId == delegadoAutorizadoId &&
+            EscalaCompleta(old(escala), diasPrevistos) &&
+            SemConflitosIndisponibilidade(old(escala), indisps)
+        )
+
+        ensures (resultado == NaoAutorizado) <==>
+            (autorId != delegadoAutorizadoId)
+
+        ensures (resultado == EscalaIncompleta) <==> (
+            autorId == delegadoAutorizadoId &&
+            !EscalaCompleta(old(escala), diasPrevistos)
+        )
+
+        ensures (resultado == ConflitoIndisponibilidade) <==> (
+            autorId == delegadoAutorizadoId &&
+            EscalaCompleta(old(escala), diasPrevistos) &&
+            !SemConflitosIndisponibilidade(old(escala), indisps)
+        )
+
+        ensures resultado == Publicada ==> (
+            escala.publicada &&
+            escala.piso == old(escala.piso) &&
+            escala.mes == old(escala.mes) &&
+            escala.ano == old(escala.ano) &&
+            escala.atribuicoes == old(escala.atribuicoes) &&
+            EscalaPublicavel(residentes, escala, diasPrevistos, indisps)
+        )
+
+        ensures resultado != Publicada ==> escala == old(escala)
+    {
+        if autorId != delegadoAutorizadoId
+        {
+            resultado := NaoAutorizado;
+        }
+        else if !EscalaCompleta(escala, diasPrevistos)
+        {
+            resultado := EscalaIncompleta;
+        }
+        else if !SemConflitosIndisponibilidade(escala, indisps)
+        {
+            resultado := ConflitoIndisponibilidade;
+        }
+        else
+        {
+            escala := EscalaMensal(
+                escala.piso,
+                escala.mes,
+                escala.ano,
+                true,
+                escala.atribuicoes
+            );
+
+            resultado := Publicada;
+        }
+    }
 }
 
 function CriarResidentes(): map<nat, Residente>
