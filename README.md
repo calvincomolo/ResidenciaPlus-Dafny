@@ -36,7 +36,7 @@ Run the following command:
 
 The final implementation was verified locally with:
 
-**33 verified, 0 errors**
+**35 verified, 0 errors**
 
 ## Scope
 
