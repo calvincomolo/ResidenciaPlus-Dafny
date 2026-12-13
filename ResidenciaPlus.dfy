@@ -73,6 +73,11 @@ predicate EscalaValida(escala: EscalaMensal)
             escala.atribuicoes[id].id == id &&
             1 <= escala.atribuicoes[id].dia <= 31
         )
+    ) &&
+
+    (forall id1, id2 ::
+        id1 in escala.atribuicoes && id2 in escala.atribuicoes && id1 != id2 ==>
+        escala.atribuicoes[id1].dia != escala.atribuicoes[id2].dia
     )
 }
 
@@ -120,6 +125,7 @@ predicate PropostaElegivel(
     p.colega.residenteId == p.destinatarioId &&
 
     p.propria.id != p.colega.id &&
+    p.propria.dia != p.colega.dia &&
 
     p.propria.elegivel &&
     p.colega.elegivel
@@ -166,6 +172,17 @@ predicate PedidosValidos(
     )
 }
 
+predicate PedidoPendenteDuplicado(
+    pedidos: seq<PedidoTroca>,
+    p: PropostaTroca
+)
+{
+    exists i :: 0 <= i < |pedidos| &&
+        pedidos[i].estado == Pendente &&
+        pedidos[i].proposta.propria.id == p.propria.id &&
+        pedidos[i].proposta.colega.id == p.colega.id
+}
+
 predicate EscalaCompleta(
     escala: EscalaMensal,
     diasPrevistos: set<nat>
@@ -204,27 +221,38 @@ predicate EscalaPublicavel(
 class ResidenciaPlus
 {
     var residentes: map<nat, Residente>
+    var delegadoId: nat
+    var indisponibilidades: set<Indisponibilidade>
     var escala: EscalaMensal
     var pedidos: seq<PedidoTroca>
 
     ghost predicate Valid()
     reads this
 {
+    delegadoId in residentes &&
+    residentes[delegadoId].piso == escala.piso &&
     DadosValidos(residentes, escala) &&
     PedidosValidos(residentes, escala, pedidos)
 }
 
     constructor(
         rs: map<nat, Residente>,
-        e: EscalaMensal
+        e: EscalaMensal,
+        delId: nat,
+        indisps: set<Indisponibilidade>
     )
+        requires delId in rs && rs[delId].piso == e.piso
         requires DadosValidos(rs, e)
         ensures Valid()
         ensures residentes == rs
         ensures escala == e
+        ensures delegadoId == delId
+        ensures indisponibilidades == indisps
         ensures pedidos == []
     {
         residentes := rs;
+        delegadoId := delId;
+        indisponibilidades := indisps;
         escala := e;
         pedidos := [];
     }
@@ -257,17 +285,21 @@ class ResidenciaPlus
 
     ensures escala == old(escala)
     ensures residentes == old(residentes)
+    ensures delegadoId == old(delegadoId)
+    ensures indisponibilidades == old(indisponibilidades)
 
     ensures (resultado == Enviado) <==>
         (PropostaAtual(escala, p) &&
-         PropostaElegivel(residentes, escala, p))
+         PropostaElegivel(residentes, escala, p) &&
+         !PedidoPendenteDuplicado(old(pedidos), p))
 
     ensures (resultado == PropostaDesatualizada) <==>
         !PropostaAtual(escala, p)
 
     ensures (resultado == PropostaNaoElegivel) <==>
         (PropostaAtual(escala, p) &&
-         !PropostaElegivel(residentes, escala, p))
+         (!PropostaElegivel(residentes, escala, p) ||
+          PedidoPendenteDuplicado(old(pedidos), p)))
 
     ensures resultado == Enviado ==>
         pedidos == old(pedidos) +
@@ -284,7 +316,7 @@ class ResidenciaPlus
     {
         resultado := PropostaDesatualizada;
     }
-    else if !PropostaElegivel(residentes, escala, p)
+    else if !PropostaElegivel(residentes, escala, p) || PedidoPendenteDuplicado(pedidos, p)
     {
         resultado := PropostaNaoElegivel;
     }
@@ -309,11 +341,14 @@ method AlterarDataAtribuicao(
     requires Valid()
     requires atribuicaoId in escala.atribuicoes
     requires 1 <= novoDia <= 31
+    requires forall id :: id in escala.atribuicoes && id != atribuicaoId ==> escala.atribuicoes[id].dia != novoDia
 
     modifies this
 
     ensures Valid()
     ensures residentes == old(residentes)
+    ensures delegadoId == old(delegadoId)
+    ensures indisponibilidades == old(indisponibilidades)
     ensures pedidos == old(pedidos)
 
     ensures escala.piso == old(escala.piso)
@@ -369,6 +404,7 @@ method ConsultarElegibilidade(
             remetenteId != destinatarioId &&
             residentes[remetenteId].piso == escala.piso &&
             residentes[destinatarioId].piso == escala.piso &&
+            TemAtribuicaoElegivel(escala, remetenteId) &&
             TemAtribuicaoElegivel(escala, destinatarioId)
         )
 {
@@ -379,15 +415,16 @@ method ConsultarElegibilidade(
         remetenteId != destinatarioId &&
         residentes[remetenteId].piso == escala.piso &&
         residentes[destinatarioId].piso == escala.piso &&
+        TemAtribuicaoElegivel(escala, remetenteId) &&
         TemAtribuicaoElegivel(escala, destinatarioId);
 }
 
     method AtribuirLimpeza(
+        autorId: nat,
         atribuicaoId: nat,
         residenteId: nat,
         dia: nat,
-        elegivel: bool,
-        indisps: set<Indisponibilidade>
+        elegivel: bool
     )
         returns (ok: bool)
 
@@ -398,13 +435,18 @@ method ConsultarElegibilidade(
 
         ensures Valid()
         ensures residentes == old(residentes)
+        ensures delegadoId == old(delegadoId)
+        ensures indisponibilidades == old(indisponibilidades)
         ensures pedidos == old(pedidos)
 
         ensures ok <==> (
+            autorId == delegadoId &&
             1 <= dia <= 31 &&
             residenteId in residentes &&
             residentes[residenteId].piso == escala.piso &&
-            Indisponibilidade(residenteId, dia) !in indisps
+            Indisponibilidade(residenteId, dia) !in indisponibilidades &&
+            (forall id :: id in old(escala.atribuicoes) && id != atribuicaoId ==>
+                old(escala.atribuicoes[id].dia) != dia)
         )
 
         ensures ok ==>
@@ -426,10 +468,17 @@ method ConsultarElegibilidade(
 
         ensures !ok ==> escala == old(escala)
     {
-        if !(1 <= dia <= 31) ||
+        var diaOcupado := exists id ::
+            id in escala.atribuicoes &&
+            id != atribuicaoId &&
+            escala.atribuicoes[id].dia == dia;
+
+        if autorId != delegadoId ||
+           !(1 <= dia <= 31) ||
            !(residenteId in residentes) ||
            residentes[residenteId].piso != escala.piso ||
-           Indisponibilidade(residenteId, dia) in indisps
+           Indisponibilidade(residenteId, dia) in indisponibilidades ||
+           diaOcupado
         {
             ok := false;
         }
@@ -462,39 +511,41 @@ method ConsultarElegibilidade(
 
     method PublicarEscala(
         autorId: nat,
-        delegadoAutorizadoId: nat,
-        diasPrevistos: set<nat>,
-        indisps: set<Indisponibilidade>
+        diasPrevistos: set<nat>
     )
         returns (resultado: ResultadoPublicacao)
 
         requires Valid()
         requires !escala.publicada
+        requires diasPrevistos != {}
+        requires forall d :: d in diasPrevistos ==> 1 <= d <= 31
 
         modifies this
 
         ensures Valid()
         ensures residentes == old(residentes)
+        ensures delegadoId == old(delegadoId)
+        ensures indisponibilidades == old(indisponibilidades)
         ensures pedidos == old(pedidos)
 
         ensures (resultado == Publicada) <==> (
-            autorId == delegadoAutorizadoId &&
+            autorId == delegadoId &&
             EscalaCompleta(old(escala), diasPrevistos) &&
-            SemConflitosIndisponibilidade(old(escala), indisps)
+            SemConflitosIndisponibilidade(old(escala), indisponibilidades)
         )
 
         ensures (resultado == NaoAutorizado) <==>
-            (autorId != delegadoAutorizadoId)
+            (autorId != delegadoId)
 
         ensures (resultado == EscalaIncompleta) <==> (
-            autorId == delegadoAutorizadoId &&
+            autorId == delegadoId &&
             !EscalaCompleta(old(escala), diasPrevistos)
         )
 
         ensures (resultado == ConflitoIndisponibilidade) <==> (
-            autorId == delegadoAutorizadoId &&
+            autorId == delegadoId &&
             EscalaCompleta(old(escala), diasPrevistos) &&
-            !SemConflitosIndisponibilidade(old(escala), indisps)
+            !SemConflitosIndisponibilidade(old(escala), indisponibilidades)
         )
 
         ensures resultado == Publicada ==> (
@@ -503,12 +554,12 @@ method ConsultarElegibilidade(
             escala.mes == old(escala.mes) &&
             escala.ano == old(escala.ano) &&
             escala.atribuicoes == old(escala.atribuicoes) &&
-            EscalaPublicavel(residentes, escala, diasPrevistos, indisps)
+            EscalaPublicavel(residentes, escala, diasPrevistos, indisponibilidades)
         )
 
         ensures resultado != Publicada ==> escala == old(escala)
     {
-        if autorId != delegadoAutorizadoId
+        if autorId != delegadoId
         {
             resultado := NaoAutorizado;
         }
@@ -516,7 +567,7 @@ method ConsultarElegibilidade(
         {
             resultado := EscalaIncompleta;
         }
-        else if !SemConflitosIndisponibilidade(escala, indisps)
+        else if !SemConflitosIndisponibilidade(escala, indisponibilidades)
         {
             resultado := ConflitoIndisponibilidade;
         }
@@ -568,7 +619,7 @@ method Cenario1()
     var paulo := residentes[2];
 
     // GIVEN
-    var sistema := new ResidenciaPlus(residentes, escala);
+    var sistema := new ResidenciaPlus(residentes, escala, 3, {});
 
     assert sistema.Valid();
     assert sistema.escala.publicada;
@@ -583,6 +634,11 @@ assert sistema.escala.atribuicoes[102].residenteId
 assert sistema.escala.atribuicoes[102].elegivel;
 
 assert TemAtribuicaoElegivel(sistema.escala, paulo.id);
+
+assert 101 in sistema.escala.atribuicoes;
+assert sistema.escala.atribuicoes[101].residenteId == ines.id;
+assert sistema.escala.atribuicoes[101].elegivel;
+assert TemAtribuicaoElegivel(sistema.escala, ines.id);
 
 // WHEN - Ines seleciona Paulo
 var disponivel :=
@@ -634,6 +690,11 @@ assert disponivel;
     assert sistema.escala == escalaAntes;
     assert sistema.Valid();
 
+    // Reenvio duplicado da mesma proposta deve ser rejeitado
+    var resultadoDuplicado := sistema.CriarPedidoTroca(proposta);
+    assert resultadoDuplicado == PropostaNaoElegivel;
+    assert |sistema.pedidos| == 1;
+
     print "Cenario 1 verificado com sucesso.\n";
 }
 
@@ -674,7 +735,7 @@ assert escalaC2.atribuicoes[101].elegivel;
 assert TemAtribuicaoElegivel(escalaC2, ines.id);
 
     var sistemaC2 :=
-        new ResidenciaPlus(residentes, escalaC2);
+        new ResidenciaPlus(residentes, escalaC2, 3, {});
 
     assert sistemaC2.Valid();
     assert sistemaC2.pedidos == [];
@@ -725,7 +786,7 @@ method Cenario3()
 
     // GIVEN
     var sistemaC3 :=
-        new ResidenciaPlus(residentes, escala);
+        new ResidenciaPlus(residentes, escala, 3, {});
 
     assert sistemaC3.Valid();
     assert sistemaC3.pedidos == [];
@@ -806,7 +867,7 @@ var limpezaMiguel := atribuicoes[103];
     assert EscalaValida(escala);
     assert DadosValidos(residentes, escala);
 
-    var sistema := new ResidenciaPlus(residentes, escala);
+    var sistema := new ResidenciaPlus(residentes, escala, 3, {});
 
     assert sistema.Valid();
     assert sistema.residentes == residentes;
@@ -1059,7 +1120,7 @@ method CenarioEscalaNaoPublicada()
     assert DadosValidos(residentes, escalaRascunho);
 
     var sistema := new ResidenciaPlus(
-        residentes, escalaRascunho
+        residentes, escalaRascunho, 3, {}
     );
 
     assert sistema.Valid();
@@ -1111,11 +1172,11 @@ method CenarioPublicacaoValida()
     var diasPrevistos := {10, 17, 24};
     var indisps := {Indisponibilidade(ines.id, 17)};
 
-    var sistema := new ResidenciaPlus(residentes, escalaRascunho);
+    var sistema := new ResidenciaPlus(residentes, escalaRascunho, miguel.id, indisps);
 
-    var ok1 := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
-    var ok2 := sistema.AtribuirLimpeza(102, paulo.id, 17, true, indisps);
-    var ok3 := sistema.AtribuirLimpeza(103, miguel.id, 24, true, indisps);
+    var ok1 := sistema.AtribuirLimpeza(miguel.id, 101, ines.id, 10, true);
+    var ok2 := sistema.AtribuirLimpeza(miguel.id, 102, paulo.id, 17, true);
+    var ok3 := sistema.AtribuirLimpeza(miguel.id, 103, miguel.id, 24, true);
 
     assert ok1 && ok2 && ok3;
     assert 101 in sistema.escala.atribuicoes && sistema.escala.atribuicoes[101].dia == 10;
@@ -1124,7 +1185,7 @@ method CenarioPublicacaoValida()
     assert EscalaCompleta(sistema.escala, diasPrevistos);
     assert SemConflitosIndisponibilidade(sistema.escala, indisps);
 
-    var resultado := sistema.PublicarEscala(miguel.id, miguel.id, diasPrevistos, indisps);
+    var resultado := sistema.PublicarEscala(miguel.id, diasPrevistos);
 
     assert resultado == Publicada;
     assert sistema.escala.publicada;
@@ -1144,14 +1205,14 @@ method CenarioPublicacaoIncompleta()
     var diasPrevistos := {10, 17};
     var indisps: set<Indisponibilidade> := {};
 
-    var sistema := new ResidenciaPlus(residentes, escalaRascunho);
-    var ok1 := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    var sistema := new ResidenciaPlus(residentes, escalaRascunho, miguel.id, indisps);
+    var ok1 := sistema.AtribuirLimpeza(miguel.id, 101, ines.id, 10, true);
     assert ok1;
 
     var escalaAntes := sistema.escala;
     assert !EscalaCompleta(sistema.escala, diasPrevistos);
 
-    var resultado := sistema.PublicarEscala(miguel.id, miguel.id, diasPrevistos, indisps);
+    var resultado := sistema.PublicarEscala(miguel.id, diasPrevistos);
 
     assert resultado == EscalaIncompleta;
     assert !sistema.escala.publicada;
@@ -1174,16 +1235,16 @@ method CenarioPublicacaoComConflito()
     var diasPrevistos := {10};
     var indisps := {Indisponibilidade(ines.id, 10)};
 
-    var sistema := new ResidenciaPlus(residentes, escalaConflito);
+    var sistema := new ResidenciaPlus(residentes, escalaConflito, miguel.id, indisps);
     var escalaAntes := sistema.escala;
 
-    var okAtrib := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    var okAtrib := sistema.AtribuirLimpeza(miguel.id, 101, ines.id, 10, true);
     assert !okAtrib;
     assert 101 in sistema.escala.atribuicoes;
     assert Indisponibilidade(sistema.escala.atribuicoes[101].residenteId, sistema.escala.atribuicoes[101].dia) in indisps;
     assert !SemConflitosIndisponibilidade(sistema.escala, indisps);
 
-    var resultado := sistema.PublicarEscala(miguel.id, miguel.id, diasPrevistos, indisps);
+    var resultado := sistema.PublicarEscala(miguel.id, diasPrevistos);
 
     assert resultado == ConflitoIndisponibilidade;
     assert !sistema.escala.publicada;
@@ -1203,12 +1264,12 @@ method CenarioPublicacaoNaoAutorizada()
     var diasPrevistos := {10};
     var indisps: set<Indisponibilidade> := {};
 
-    var sistema := new ResidenciaPlus(residentes, escalaRascunho);
-    var ok1 := sistema.AtribuirLimpeza(101, ines.id, 10, true, indisps);
+    var sistema := new ResidenciaPlus(residentes, escalaRascunho, miguel.id, indisps);
+    var ok1 := sistema.AtribuirLimpeza(miguel.id, 101, ines.id, 10, true);
     assert ok1;
 
     var escalaAntes := sistema.escala;
-    var resultado := sistema.PublicarEscala(ines.id, miguel.id, diasPrevistos, indisps);
+    var resultado := sistema.PublicarEscala(ines.id, diasPrevistos);
 
     assert resultado == NaoAutorizado;
     assert !sistema.escala.publicada;
